@@ -6,7 +6,7 @@ const nodeGlobals = Object.fromEntries(
 );
 
 export default tseslint.config(
-  { ignores: ['dist/', 'coverage/', 'reports/', 'website/', '.gitlab-ci-local/'] },
+  { ignores: ['dist/', 'coverage/', 'reports/', 'website/'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   {

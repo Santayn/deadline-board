@@ -1,0 +1,53 @@
+# Шаблон: деплой одного контура. Без DEPLOY_ENABLED=true работает заглушка.
+name: Деплой (шаблон)
+
+on:
+  workflow_call:
+    inputs:
+      contour:
+        description: dev, test или prod
+        type: string
+        required: true
+      image:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+
+# Два деплоя на один контур не идут одновременно.
+concurrency:
+  group: deploy-${{ inputs.contour }}
+
+env:
+  IMAGE: ${{ inputs.image }}
+  APP_VERSION: ${{ inputs.version }}
+  DEPLOY_ENV: ${{ inputs.contour }}
+  DEPLOY_PORT: ${{ fromJSON('{"dev":8081,"test":8082,"prod":8083}')[inputs.contour] }}
+
+jobs:
+  stub:
+    if: vars.DEPLOY_ENABLED != 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: stub-${{ inputs.contour }}
+    steps:
+      - run: |
+          echo "Заглушка деплоя, контур $DEPLOY_ENV" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Был бы развёрнут образ $IMAGE, порт $DEPLOY_PORT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Выполняет раннер, установленный на самой виртуальной машине.
+  vm:
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: [self-hosted, vm-deploy]
+    timeout-minutes: 10
+    environment:
+      name: ${{ inputs.contour }}
+      url: http://${{ vars.DEPLOY_HOST || 'localhost' }}:${{ fromJSON('{"dev":8081,"test":8082,"prod":8083}')[inputs.contour] }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash deploy/deploy.sh
+        env:
+          REGISTRY: ghcr.io
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}

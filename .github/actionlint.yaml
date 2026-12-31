@@ -1,0 +1,3 @@
+# Метка своего раннера на виртуальной машине, иначе actionlint считает её опечаткой.
+self-hosted-runner:
+  labels: [vm-deploy]

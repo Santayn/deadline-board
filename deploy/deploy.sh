@@ -9,12 +9,12 @@ compose() {
   docker compose --project-name "deadline-board-$DEPLOY_ENV" --file deploy/compose.yml "$@"
 }
 
-if [[ -n "${CI_REGISTRY_PASSWORD:-}" ]]; then
+if [[ -n "${REGISTRY_PASSWORD:-}" ]]; then
   # Отдельный каталог, чтобы временный токен джобы не остался на машине.
   DOCKER_CONFIG_TMP="$(mktemp -d)"
   trap 'rm -rf "$DOCKER_CONFIG_TMP"' EXIT
-  echo "$CI_REGISTRY_PASSWORD" |
-    docker --config "$DOCKER_CONFIG_TMP" login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+  echo "$REGISTRY_PASSWORD" |
+    docker --config "$DOCKER_CONFIG_TMP" login "$REGISTRY" --username "$REGISTRY_USER" --password-stdin
   docker --config "$DOCKER_CONFIG_TMP" pull "$IMAGE"
 fi
 

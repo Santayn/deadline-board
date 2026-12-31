@@ -6,6 +6,6 @@ reports/
 .docusaurus/
 website/build/
 website/docs/changelog.md
-.gitlab-ci-local/
+*.sarif
 *.log
 .npm/

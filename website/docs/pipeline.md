@@ -5,74 +5,63 @@ title: Пайплайн
 
 # Пайплайн
 
-Точка входа — файл `.gitlab-ci.yml`. В нём только стадии, правила запуска пайплайна и список подключаемых файлов. Джобы разложены по темам в каталоге `.gitlab/ci`.
+Главный файл — `.github/workflows/ci.yml`. Он запускается при каждом пуше ветки или тега.
 
 ## Схема
 
 ```mermaid
 flowchart LR
-  subgraph prepare
-    branch-name
-    version
-  end
-  subgraph test
-    checks["lint, typecheck, format"]
-    unit-tests
-    gitleaks
-    sast["semgrep-sast → sast-report"]
-    dockerfile-lint
-  end
-  subgraph build
-    app[build]
-    docs-build
-  end
-  branch-name --> app
-  version --> app
-  checks --> app
-  unit-tests --> app
-  gitleaks --> app
-  sast --> app
-  dockerfile-lint --> app
-  app -->|dist/| docker-image
-  docker-image --> deploy
-  docker-image --> release
-  app -->|dist/| release-package --> release
-  release-notes --> release
-  docs-build -->|website/build| pages
-  release --> pages
+  branch-name --> build
+  plan --> unit-tests --> build
+  checks["lint, typecheck, format"] --> build
+  secrets-scan --> build
+  plan --> build
+  build -->|артефакт dist| image
+  image --> deploy["deploy (matrix)"]
+  image --> release
+  build -->|артефакт dist| release
+  release -->|запускает| docs["docs.yml"]
+  deploy --> notify
+  release --> notify
 ```
 
-Стрелки соответствуют ключевому слову `needs`. Джоба стартует, как только готовы её зависимости, а не вся предыдущая стадия.
+Стрелки соответствуют ключевому слову `needs`. Джобы без зависимостей стартуют сразу и идут параллельно.
 
-## Джобы
+## Файлы
+
+| Файл | Когда запускается | Что делает |
+| --- | --- | --- |
+| `ci.yml` | Любой пуш, вручную | Проверки, сборка, деплой, релиз |
+| `code-scanning.yml` | Pull request, пуш в `master` | ESLint, Hadolint и CodeQL с отчётом в pull request |
+| `docs.yml` | Изменения в `website`, после релиза | Собирает и публикует этот сайт |
+| `nightly.yml` | Каждую ночь, вручную | Проверяет зависимости, секреты и уязвимости |
+| `deploy.yml` | Вручную | Разворачивает выбранную версию на выбранный контур |
+
+## Джобы главного пайплайна
 
 | Джоба | Что делает | Что передаёт дальше |
 | --- | --- | --- |
 | `branch-name` | Проверяет имя ветки | |
-| `version` | Вычисляет версию из тега или коммита | `APP_VERSION` через отчёт dotenv |
-| `lint` | ESLint | Отчёт Code Quality |
-| `typecheck`, `format` | Проверка типов и стиля | |
-| `dockerfile-lint` | Hadolint для Dockerfile | Отчёт Code Quality |
-| `unit-tests` | Тесты и покрытие | Отчёты JUnit и Cobertura |
-| `semgrep-sast` | SAST из шаблона GitLab | `gl-sast-report.json` |
-| `sast-report` | Переводит отчёт SAST в Code Quality | Отчёт Code Quality |
-| `gitleaks` | Ищет секреты во всей истории Git | Отчёт JUnit |
-| `sonar` | Анализ в SonarQube Cloud, если задан токен | |
-| `build` | Компилирует TypeScript | Артефакт `dist/` |
-| `docker-image` | Собирает образ из `dist/` | Образ в Container Registry |
-| `deploy:stub`, `deploy` | Заглушка или реальный деплой | Окружение в GitLab |
-| `release-notes`, `release-package`, `release` | Заметки, архив и сам релиз | Страница Releases |
-| `docs-build`, `pages` | Собирают и публикуют этот сайт | Сайт на GitLab Pages |
-| `notify-success`, `notify-failure` | Сообщение в Telegram или webhook | |
-| `nightly` | Дочерний пайплайн с проверкой зависимостей | |
+| `plan` | Сравнивает файлы, выбирает контуры, вычисляет версию | Выходные значения джобы |
+| `checks` | Матрица из трёх проверок: линтер, типы, стиль | |
+| `unit-tests` | Тесты и покрытие | Артефакт `coverage` |
+| `secrets-scan` | Ищет секреты во всей истории Git через gitleaks | |
+| `sonar` | Анализ в SonarQube Cloud, если он настроен | |
+| `build` | Компилирует TypeScript | Артефакт `dist` |
+| `image` | Собирает Docker-образ из `dist` | Образ в GitHub Container Registry |
+| `deploy` | Заглушка или реальный деплой | Окружение в GitHub |
+| `release` | Создаёт релиз с заметками и архивом | Страница Releases |
+| `notify` | Сообщение в Telegram или webhook | |
 
 ## Шаблоны
 
-- `.node` задаёт кэш npm и установку зависимостей. Его наследуют через `extends`.
-- `templates/npm-check.yml` принимает параметры через `spec:inputs`. Он подключён дважды и создаёт джобы `typecheck` и `format`.
-- `rules.yml` хранит общие правила. Джобы берут их через `!reference`.
-- `.deploy` содержит матрицу контуров и общий порядок деплоя для заглушки и реальной джобы.
+В GitHub Actions нет `extends` и `include`, их роль выполняют две другие возможности.
 
-## Как SAST попадает в merge request
+- **Составное действие** `.github/actions/setup` ставит Node.js, кэш и зависимости. Его используют все джобы, которым нужны npm-пакеты.
+- **Вызываемые workflow** — файлы `_deploy.yml`, `_notify.yml` и `_secrets-scan.yml`. Другие файлы подключают их через `uses` и передают параметры.
 
-На бесплатном тарифе GitLab не показывает результаты SAST в merge request, а виджет Code Quality показывает. Поэтому `sast-report` переводит отчёт в формат Code Quality. Критическая уязвимость останавливает пайплайн, остальные видны в виджете.
+Файл `code-scanning.yml` тоже вызывается из ночного пайплайна.
+
+## Качество кода и SAST в pull request
+
+ESLint, Hadolint и CodeQL сохраняют результат в формате SARIF. GitHub показывает новые замечания прямо в коде pull request, а полный список хранит на вкладке **Security → Code scanning**.

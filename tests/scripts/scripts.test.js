@@ -1,14 +1,52 @@
 import { describe, expect, it } from 'vitest';
-import { buildMessage, escapeV2, summarizeJobs } from '../../scripts/lib/notify.js';
+import { buildMessage, escapeV2, summarize } from '../../scripts/lib/notify.js';
+import { contoursFor, createPlan, versionFor } from '../../scripts/lib/plan.js';
 import { parseCommit, renderNotes } from '../../scripts/lib/release-notes.js';
-import { hasCritical, toCodeQuality } from '../../scripts/lib/sast.js';
-import { resolveVersion } from '../../scripts/lib/version.js';
 
-describe('версия', () => {
-  it('берётся из тега, а без него из package.json и коммита', () => {
-    expect(resolveVersion({ tag: 'v1.2.3', packageVersion: '0.1.0', sha: 'abc' })).toBe('1.2.3');
-    expect(resolveVersion({ packageVersion: '0.1.0', sha: 'abc' })).toBe('0.1.0-abc');
-    expect(resolveVersion({ tag: 'test', packageVersion: '0.1.0' })).toBe('0.1.0-local');
+describe('план запуска', () => {
+  const base = {
+    refType: 'branch',
+    refName: 'master',
+    sha: 'abcdef1234',
+    packageVersion: '0.1.0',
+    repository: 'User/Deadline-Board',
+  };
+
+  it.each([
+    ['branch', 'feature/x', ['dev']],
+    ['branch', 'hotfix/x', ['dev']],
+    ['branch', 'release/1.0', ['test']],
+    ['branch', 'master', ['test']],
+    ['branch', 'docs/x', []],
+    ['tag', 'v1.2.3', ['prod']],
+    ['tag', 'v1.2.3-beta', []],
+  ])('%s %s разворачивается на %j', (refType, refName, expected) => {
+    expect(contoursFor({ refType, refName })).toEqual(expected);
+  });
+
+  it('берёт версию из тега, а без него из package.json и коммита', () => {
+    expect(versionFor({ ...base, refType: 'tag', refName: 'v1.2.3' })).toBe('1.2.3');
+    expect(versionFor(base)).toBe('0.1.0-abcdef12');
+  });
+
+  it('запускает только то, что затронуто изменениями', () => {
+    expect(createPlan({ ...base, changed: ['website/docs/api.md'] })).toMatchObject({
+      app: false,
+      tests: false,
+      contours: [],
+    });
+    expect(createPlan({ ...base, changed: ['tests/app.test.ts'] })).toMatchObject({
+      app: false,
+      tests: true,
+    });
+    expect(createPlan({ ...base, changed: ['src/app.ts'] })).toEqual({
+      app: true,
+      tests: true,
+      contours: ['test'],
+      version: '0.1.0-abcdef12',
+      image: 'ghcr.io/user/deadline-board:0.1.0-abcdef12',
+    });
+    expect(createPlan({ ...base, changed: null })).toMatchObject({ app: true, tests: true });
   });
 });
 
@@ -29,82 +67,60 @@ describe('release notes', () => {
         { sha: '1111111111', subject: 'fix: тег <b>' },
         { sha: '2222222222', subject: 'feat: сортировка' },
       ],
-      { projectUrl: 'https://gitlab.com/u/p' },
+      { projectUrl: 'https://github.com/u/p' },
     );
     expect(notes.indexOf('### Новое')).toBeLessThan(notes.indexOf('### Исправления'));
     expect(notes).toContain('тег \\<b\\>');
-    expect(notes).toContain('[11111111](https://gitlab.com/u/p/-/commit/1111111111)');
+    expect(notes).toContain('[11111111](https://github.com/u/p/commit/1111111111)');
     expect(renderNotes([])).toBe('Изменений нет.\n');
-  });
-});
-
-describe('отчёт SAST', () => {
-  const report = {
-    vulnerabilities: [
-      {
-        name: 'Path traversal',
-        severity: 'High',
-        location: { file: 'src/a.ts', start_line: 7 },
-        identifiers: [{ value: 'rule-1' }],
-      },
-    ],
-  };
-
-  it('переводится в формат Code Quality', () => {
-    expect(toCodeQuality(report)).toMatchObject([
-      {
-        description: 'SAST: Path traversal',
-        check_name: 'rule-1',
-        severity: 'critical',
-        location: { path: 'src/a.ts', lines: { begin: 7 } },
-      },
-    ]);
-    expect(toCodeQuality({})).toEqual([]);
-  });
-
-  it('блокирует только критические уязвимости', () => {
-    expect(hasCritical(report)).toBe(false);
-    expect(hasCritical({ vulnerabilities: [{ severity: 'Critical' }] })).toBe(true);
   });
 });
 
 describe('уведомление', () => {
   const env = {
-    PIPELINE_RESULT: 'failed',
-    CI_PROJECT_NAME: 'deadline-board',
-    CI_PROJECT_URL: 'https://gitlab.com/u/p',
-    CI_PIPELINE_URL: 'https://gitlab.com/u/p/-/pipelines/1',
-    CI_COMMIT_REF_NAME: 'feature/x_y',
-    CI_COMMIT_SHA: 'abcdef',
-    CI_COMMIT_SHORT_SHA: 'abc',
-    CI_COMMIT_TITLE: 'feat: a_b (v1.0)',
-    APP_VERSION: '0.1.0-abc',
+    GITHUB_SERVER_URL: 'https://github.com',
+    GITHUB_REPOSITORY: 'user/deadline-board',
+    GITHUB_REF_TYPE: 'branch',
+    GITHUB_REF_NAME: 'feature/x_y',
+    GITHUB_SHA: 'abcdef1234567890',
+    GITHUB_RUN_ID: '42',
+    GITHUB_WORKFLOW: 'CI',
+    GITHUB_ACTOR: 'user',
+    COMMIT_MESSAGE: 'feat: a_b (v1.0)\n\nподробности',
   };
-  const jobs = [
-    { name: 'lint', status: 'failed' },
-    { name: 'sonar', status: 'failed', allow_failure: true },
-    { name: 'deploy:stub: [dev, 8081]', status: 'success' },
-    { name: 'deploy: [prod, 8083]', status: 'manual' },
-  ];
+  const results = {
+    plan: { result: 'success', outputs: { version: '0.1.0-abc', contours: '["dev"]' } },
+    checks: { result: 'failure', outputs: {} },
+    deploy: { result: 'success', outputs: {} },
+    release: { result: 'skipped', outputs: {} },
+  };
 
-  it('собирает статусы деплоя и упавшие джобы', () => {
-    expect(summarizeJobs(jobs)).toEqual({
-      deploys: ['dev: успешно (заглушка)', 'prod: ждёт ручного запуска'],
-      failed: ['lint'],
+  it('собирает упавшие джобы, версию и статус деплоя', () => {
+    expect(summarize(results, false)).toEqual({
+      failed: ['checks'],
+      cancelled: false,
+      version: '0.1.0-abc',
+      deploy: 'dev: успешно (заглушка)',
+    });
+    expect(summarize({ audit: { result: 'cancelled' } }, true)).toMatchObject({
+      cancelled: true,
+      deploy: undefined,
     });
   });
 
   it('экранирует спецсимволы для Telegram', () => {
     expect(escapeV2('a_b (v1.0)!')).toBe('a\\_b \\(v1\\.0\\)\\!');
-    const text = buildMessage(env, jobs, 'telegram');
+    const text = buildMessage(env, results, 'telegram');
     expect(text).toContain('*deadline\\-board: сборка упала*');
     expect(text).toContain('`feature/x_y`');
-    expect(text).toContain('Упавшие джобы: lint');
+    expect(text).toContain('Упавшие джобы: checks');
+    expect(text).not.toContain('подробности');
   });
 
   it('пишет обычный markdown для webhook', () => {
-    const text = buildMessage({ ...env, PIPELINE_RESULT: 'success' }, [], 'webhook');
+    const text = buildMessage(env, { plan: results.plan }, 'webhook');
     expect(text).toContain('**deadline-board: сборка прошла**');
+    expect(text).toContain('(https://github.com/user/deadline-board/actions/runs/42)');
     expect(text).not.toContain('Деплой');
   });
 });

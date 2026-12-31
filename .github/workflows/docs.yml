@@ -1,0 +1,58 @@
+# Документация на Docusaurus. Публикуется с master и после каждого релиза.
+name: Документация
+
+on:
+  push:
+    branches: [master]
+    paths: &docs-paths
+      - website/**
+      - scripts/release-notes.js
+      - scripts/lib/release-notes.js
+      - .github/workflows/docs.yml
+  pull_request:
+    paths: *docs-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # история изменений собирается из тегов
+      - uses: ./.github/actions/setup
+        with:
+          directory: website
+      - id: pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v6
+      - run: npm run changelog && npm run build
+        working-directory: website
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: website/build
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref_name == 'master'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@v5

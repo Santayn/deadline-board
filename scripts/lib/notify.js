@@ -15,44 +15,45 @@ const markdown = {
   link: (value, url) => `[${markdown.text(value)}](${url})`,
 };
 
-const JOB_STATUS = {
-  success: 'успешно',
-  failed: 'ошибка',
-  manual: 'ждёт ручного запуска',
-  running: 'выполняется',
-  canceled: 'отменён',
-  skipped: 'пропущен',
-};
+const RESULT = { success: 'успешно', failure: 'ошибка', cancelled: 'отменён' };
 
-/** Достаёт из списка джоб упавшие и статусы деплоя: «deploy: [test, 8082]», «deploy:stub: [dev, 8081]». */
-export function summarizeJobs(jobs) {
-  const deploys = [];
-  for (const job of jobs) {
-    const match = /^deploy(:stub)?: \[(\w+)/.exec(job.name);
-    if (!match) continue;
-    const status = JOB_STATUS[job.status] ?? job.status;
-    deploys.push(`${match[2]}: ${status}${match[1] ? ' (заглушка)' : ''}`);
-  }
-  const failed = jobs.filter((job) => job.status === 'failed' && !job.allow_failure);
-  return { deploys, failed: failed.map((job) => job.name) };
+/** results: контекст needs из GitHub Actions, то есть {джоба: {result, outputs}}. */
+export function summarize(results, deployEnabled) {
+  const failed = Object.keys(results).filter((name) => results[name].result === 'failure');
+  const cancelled = Object.values(results).some((job) => job.result === 'cancelled');
+  const { version, contours = '[]' } = results.plan?.outputs ?? {};
+  const status = RESULT[results.deploy?.result];
+  const deploy =
+    status && `${JSON.parse(contours).join(', ')}: ${status}${deployEnabled ? '' : ' (заглушка)'}`;
+  return { failed, cancelled, version, deploy };
 }
 
-export function buildMessage(env, jobs, target) {
+function headline({ failed, cancelled }) {
+  if (failed.length > 0) return ['❌', 'сборка упала'];
+  return cancelled ? ['⚠️', 'сборка отменена'] : ['✅', 'сборка прошла'];
+}
+
+export function buildMessage(env, results, target) {
   const f = target === 'telegram' ? telegram : markdown;
-  const ok = env.PIPELINE_RESULT === 'success';
-  const { deploys, failed } = summarizeJobs(jobs);
-  const ref = env.CI_COMMIT_TAG ? 'Тег' : 'Ветка';
+  const summary = summarize(results, env.DEPLOY_ENABLED === 'true');
+  const [icon, title] = headline(summary);
+  const project = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}`;
+  const name = env.GITHUB_REPOSITORY.split('/')[1];
+  const commitTitle = (env.COMMIT_MESSAGE ?? '').split('\n')[0];
+  const commit = f.link(env.GITHUB_SHA.slice(0, 8), `${project}/commit/${env.GITHUB_SHA}`);
+
   const rows = [
-    `${ok ? '✅' : '❌'} ${f.bold(`${env.CI_PROJECT_NAME}: ${ok ? 'сборка прошла' : 'сборка упала'}`)}`,
+    `${icon} ${f.bold(`${name}: ${title}`)}`,
     '',
-    `${ref}: ${f.code(env.CI_COMMIT_REF_NAME)}`,
-    env.APP_VERSION && `Версия: ${f.code(env.APP_VERSION)}`,
-    `Коммит: ${f.link(env.CI_COMMIT_SHORT_SHA, `${env.CI_PROJECT_URL}/-/commit/${env.CI_COMMIT_SHA}`)} ${f.text(env.CI_COMMIT_TITLE ?? '')}`,
-    `Автор: ${f.text(env.GITLAB_USER_NAME ?? '')}`,
-    deploys.length > 0 && `Деплой: ${f.text(deploys.join(', '))}`,
-    failed.length > 0 && `Упавшие джобы: ${f.text(failed.join(', '))}`,
+    `Пайплайн: ${f.text(env.GITHUB_WORKFLOW)}`,
+    `${env.GITHUB_REF_TYPE === 'tag' ? 'Тег' : 'Ветка'}: ${f.code(env.GITHUB_REF_NAME)}`,
+    summary.version && `Версия: ${f.code(summary.version)}`,
+    `Коммит: ${commit} ${f.text(commitTitle)}`,
+    `Автор: ${f.text(env.GITHUB_ACTOR)}`,
+    summary.deploy && `Деплой: ${f.text(summary.deploy)}`,
+    summary.failed.length > 0 && `Упавшие джобы: ${f.text(summary.failed.join(', '))}`,
     '',
-    f.link('Открыть пайплайн', env.CI_PIPELINE_URL),
+    f.link('Открыть запуск', `${project}/actions/runs/${env.GITHUB_RUN_ID}`),
   ];
   return rows.filter((row) => row !== false && row !== undefined).join('\n');
 }

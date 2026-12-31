@@ -1,13 +1,15 @@
-import { siteUrl } from './site-url.js';
-
-const repository = process.env.CI_PROJECT_URL;
+const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, PAGES_URL } = process.env;
+const repository = GITHUB_REPOSITORY && `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`;
+// На GitHub Pages сайт лежит в каталоге с именем репозитория.
+const site = new URL(PAGES_URL || 'http://localhost:3000');
 
 /** @type {import('@docusaurus/types').Config} */
 export default {
   title: 'Доска дедлайнов',
   tagline: 'Документация проекта и пайплайна',
   favicon: 'img/logo.svg',
-  ...siteUrl(process.env),
+  url: site.origin,
+  baseUrl: `${site.pathname.replace(/\/$/, '')}/`,
   onBrokenLinks: 'throw',
   i18n: { defaultLocale: 'ru', locales: ['ru'] },
   // detect: файлы .md разбираются как обычный Markdown, без JSX.
@@ -30,7 +32,7 @@ export default {
       logo: { alt: '', src: 'img/logo.svg' },
       items: repository
         ? [
-            { href: `${repository}/-/releases`, label: 'Релизы', position: 'right' },
+            { href: `${repository}/releases`, label: 'Релизы', position: 'right' },
             { href: repository, label: 'Репозиторий', position: 'right' },
           ]
         : [],

@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { renderNotes } from './lib/release-notes.js';
 
 const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
-const projectUrl = process.env.CI_PROJECT_URL;
+const { GITHUB_SERVER_URL, GITHUB_REPOSITORY } = process.env;
+const projectUrl = GITHUB_REPOSITORY && `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`;
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const lines = (text) => text.split('\n').filter(Boolean);
 

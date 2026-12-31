@@ -1,0 +1,213 @@
+# Главный пайплайн: проверки, сборка, образ, деплой и релиз.
+# Файлы с подчёркиванием в начале это шаблоны, их вызывают другие файлы.
+name: CI
+run-name: "${{ github.ref_type == 'tag' && 'Релиз ' || '' }}${{ github.ref_name }}: ${{ github.event.head_commit.message || 'ручной запуск' }}"
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Новый коммит отменяет старый запуск той же ветки. master и теги доходят до конца.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && github.ref_name != 'master' }}
+
+jobs:
+  # Имя ветки определяет контур деплоя, поэтому ветка с другим именем останавливает пайплайн.
+  branch-name:
+    if: github.ref_type == 'branch' && github.ref_name != 'master'
+    runs-on: ubuntu-latest
+    env:
+      PATTERN: (feature|bugfix|hotfix|release|docs|ci)/[a-z0-9][a-z0-9._-]*
+    steps:
+      - run: |
+          echo "Ветка $GITHUB_REF_NAME, шаблон $PATTERN"
+          grep -Exq "$PATTERN" <<< "$GITHUB_REF_NAME"
+
+  # Решает, что запускать: сравнивает файлы, выбирает контуры и вычисляет версию.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.plan.outputs.app }}
+      tests: ${{ steps.plan.outputs.tests }}
+      contours: ${{ steps.plan.outputs.contours }}
+      version: ${{ steps.plan.outputs.version }}
+      image: ${{ steps.plan.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: node scripts/plan.js | tee -a "$GITHUB_OUTPUT"
+
+  checks:
+    name: ${{ matrix.script }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [lint, typecheck, 'format:check']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: npm run "$SCRIPT"
+        env:
+          SCRIPT: ${{ matrix.script }}
+
+  # На всех ветках, кроме master. На тегах тоже, чтобы не выпустить сломанный релиз.
+  unit-tests:
+    needs: plan
+    if: github.ref_name != 'master' && needs.plan.outputs.tests == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: npm run test:ci
+      - name: Покрытие в сводку запуска
+        run: |
+          jq -r '.total | "Покрытие: строки \(.lines.pct)%, ветвления \(.branches.pct)%, функции \(.functions.pct)%"' \
+            coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 7
+
+  secrets-scan:
+    uses: ./.github/workflows/_secrets-scan.yml
+
+  # Внешний сервис. Джоба работает, если в переменных репозитория задан SONAR_PROJECT_KEY.
+  sonar:
+    needs: unit-tests
+    if: ${{ !failure() && !cancelled() && vars.SONAR_PROJECT_KEY != '' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        if: needs.unit-tests.result == 'success'
+        with:
+          name: coverage
+          path: coverage
+      - uses: SonarSource/sonarqube-scan-action@v9
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+
+  # unit-tests и branch-name могут быть пропущены, поэтому условие проверяет только отсутствие ошибок.
+  build:
+    needs: [branch-name, plan, checks, unit-tests, secrets-scan]
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.app == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Образ собирается из артефакта dist, повторной компиляции нет.
+  image:
+    needs: [plan, build]
+    if: ${{ !failure() && !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ needs.plan.outputs.image }}
+          build-args: |
+            APP_VERSION=${{ needs.plan.outputs.version }}
+            APP_COMMIT=${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # Список контуров для матрицы приходит из джобы plan.
+  deploy:
+    name: deploy ${{ matrix.contour }}
+    needs: [plan, image]
+    if: ${{ !failure() && !cancelled() && needs.image.result == 'success' && needs.plan.outputs.contours != '[]' }}
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        contour: ${{ fromJSON(needs.plan.outputs.contours) }}
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      contour: ${{ matrix.contour }}
+      image: ${{ needs.plan.outputs.image }}
+      version: ${{ needs.plan.outputs.version }}
+
+  release:
+    needs: [plan, image]
+    if: ${{ !failure() && !cancelled() && github.ref_type == 'tag' && needs.image.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # создать релиз
+      actions: write # запустить публикацию документации
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      IMAGE: ${{ needs.plan.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Release Notes по коммитам
+        run: |
+          node scripts/release-notes.js "$GITHUB_REF_NAME" > release-notes.md
+          printf '\nDocker-образ: %s\n' "$IMAGE" >> release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Релиз
+        run: |
+          tar -czf "deadline-board-$VERSION.tar.gz" dist package.json
+          gh release create "$GITHUB_REF_NAME" "deadline-board-$VERSION.tar.gz" \
+            --verify-tag --title "Версия $VERSION" --notes-file release-notes.md
+      - name: Обновить историю изменений на сайте
+        run: gh workflow run docs.yml --ref master
+
+  notify:
+    needs: [branch-name, plan, checks, unit-tests, secrets-scan, build, image, deploy, release]
+    if: ${{ always() }}
+    uses: ./.github/workflows/_notify.yml
+    with:
+      results: ${{ toJSON(needs) }}
+    secrets: inherit

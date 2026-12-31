@@ -1,9 +1,9 @@
 # Доска дедлайнов
 
-[![Пайплайн](https://gitlab.com/ВАШ_ЛОГИН/deadline-board/badges/master/pipeline.svg)](https://gitlab.com/ВАШ_ЛОГИН/deadline-board/-/pipelines)
-[![Релиз](https://gitlab.com/ВАШ_ЛОГИН/deadline-board/-/badges/release.svg)](https://gitlab.com/ВАШ_ЛОГИН/deadline-board/-/releases)
+[![CI](https://github.com/Santayn/deadline-board/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Santayn/deadline-board/actions/workflows/ci.yml)
+[![Релиз](https://img.shields.io/github/v/release/Santayn/deadline-board?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7)](https://github.com/Santayn/deadline-board/releases)
 
-Небольшой сервис для учёта учебных дедлайнов и полный пайплайн GitLab CI для него: проверки, сборка образа, деплой на три контура, релизы и документация.
+Небольшой сервис для учёта учебных дедлайнов и полный пайплайн GitHub Actions для него: проверки, сборка образа, деплой на три контура, релизы и [документация](https://santayn.github.io/deadline-board/).
 
 ## Запуск
 
@@ -20,8 +20,8 @@ npm start
 | Путь | Содержимое |
 | --- | --- |
 | `src`, `tests` | Приложение на TypeScript и тесты |
-| `.gitlab-ci.yml`, `.gitlab/ci` | Пайплайн |
-| `scripts` | Версия, заметки к релизу, отчёт SAST, уведомления |
+| `.github` | Пайплайн |
+| `scripts` | План запуска, заметки к релизу, уведомления |
 | `deploy` | Файл Compose и скрипт деплоя |
 | `website` | Документация на Docusaurus |
 | `REPORT.md` | Отчёт по заданию |

@@ -1,0 +1,41 @@
+# Ручной деплой: выбрать контур и версию. Подходит и для отката.
+name: Ручной деплой
+run-name: '${{ inputs.contour }}: версия ${{ inputs.version }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      contour:
+        description: Контур
+        type: choice
+        options: [dev, test, prod]
+        required: true
+      version:
+        description: Версия образа, например 1.0.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.image.outputs.name }}
+    steps:
+      - id: image
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          grep -Exq '[0-9A-Za-z._-]+' <<< "$VERSION"
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: image
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      contour: ${{ inputs.contour }}
+      image: ${{ needs.image.outputs.name }}
+      version: ${{ inputs.version }}

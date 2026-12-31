@@ -25,7 +25,7 @@ export function renderNotes(commits, { projectUrl } = {}) {
   const parsed = commits.map(parseCommit);
   const line = ({ sha, text }) => {
     const short = sha.slice(0, 8);
-    const ref = projectUrl ? `[${short}](${projectUrl}/-/commit/${sha})` : short;
+    const ref = projectUrl ? `[${short}](${projectUrl}/commit/${sha})` : short;
     return `- ${escapeMarkdown(text)} (${ref})`;
   };
   const block = (title, items) =>

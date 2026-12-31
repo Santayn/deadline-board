@@ -1,0 +1,28 @@
+# Шаблон: сообщение об итоге запуска в Telegram или webhook.
+name: Уведомление (шаблон)
+
+on:
+  workflow_call:
+    inputs:
+      results:
+        description: Контекст needs вызывающего пайплайна в JSON
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - run: node scripts/notify.js
+        env:
+          RESULTS: ${{ inputs.results }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          DEPLOY_ENABLED: ${{ vars.DEPLOY_ENABLED }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}

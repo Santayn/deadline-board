@@ -1,0 +1,55 @@
+# Проверки по расписанию: зависимости, секреты и SAST. Сборки и деплоя здесь нет.
+name: Проверка по расписанию
+
+on:
+  schedule:
+    - cron: '17 3 * * *' # время UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: audit ${{ matrix.directory }}
+    runs-on: ubuntu-latest
+    # Сайт раздаётся как статика, его зависимости нужны только при сборке: предупреждаем, но не роняем.
+    continue-on-error: ${{ matrix.directory == 'website' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: ['.', website]
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm audit --audit-level=high
+        working-directory: ${{ matrix.directory }}
+
+  outdated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Устаревшие зависимости в сводку
+        run: |
+          {
+            echo '```'
+            npm outdated || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  secrets-scan:
+    uses: ./.github/workflows/_secrets-scan.yml
+
+  code-scanning:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/code-scanning.yml
+
+  notify:
+    needs: [audit, outdated, secrets-scan, code-scanning]
+    if: ${{ always() }}
+    uses: ./.github/workflows/_notify.yml
+    with:
+      results: ${{ toJSON(needs) }}
+    secrets: inherit

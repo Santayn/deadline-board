@@ -5,7 +5,7 @@ const port = Number(process.env['PORT'] ?? 3000);
 
 const server = createApp(new DeadlineStore(process.env['DATA_FILE']), {
   version: process.env['APP_VERSION'] ?? 'dev',
-  commit: process.env['APP_COMMIT'] ?? 'local',
+  commit: (process.env['APP_COMMIT'] ?? 'local').slice(0, 8),
   environment: process.env['APP_ENV'] ?? 'local',
 });
 
