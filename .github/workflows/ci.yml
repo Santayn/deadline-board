@@ -199,8 +199,11 @@ jobs:
       - name: Релиз
         run: |
           tar -czf "deadline-board-$VERSION.tar.gz" dist package.json
-          gh release create "$GITHUB_REF_NAME" "deadline-board-$VERSION.tar.gz" \
-            --verify-tag --title "Версия $VERSION" --notes-file release-notes.md
+          # При повторном запуске релиз уже есть, поэтому создаём его только один раз.
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --notes ""
+          gh release edit "$GITHUB_REF_NAME" --title "Версия $VERSION" --notes-file release-notes.md
+          gh release upload "$GITHUB_REF_NAME" "deadline-board-$VERSION.tar.gz" --clobber
       - name: Обновить историю изменений на сайте
         run: gh workflow run docs.yml --ref master
 
