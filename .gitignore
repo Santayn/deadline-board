@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+reports/
+.env
+.docusaurus/
+website/build/
+website/docs/changelog.md
+.gitlab-ci-local/
+*.log
+.npm/

@@ -1,0 +1,7 @@
+dist
+coverage
+reports
+package-lock.json
+website
+.gitlab-ci-local
+*.md

@@ -1,0 +1,14 @@
+# Один файл на все контуры: имя проекта, порт и образ передаёт deploy.sh.
+services:
+  app:
+    image: ${IMAGE:?не задан образ}
+    restart: unless-stopped
+    ports:
+      - '${DEPLOY_PORT:?не задан порт}:3000'
+    environment:
+      APP_ENV: ${DEPLOY_ENV:?не задан контур}
+    volumes:
+      - data:/data
+
+volumes:
+  data:

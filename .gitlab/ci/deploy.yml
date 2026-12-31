@@ -1,0 +1,49 @@
+# Общая часть деплоя. Контур и порт задаёт matrix, доступность контура решает .rules:contours.
+.deploy:
+  stage: deploy
+  interruptible: false
+  needs:
+    - version
+    - docker-image
+  parallel:
+    matrix:
+      - DEPLOY_ENV: dev
+        DEPLOY_PORT: '8081'
+      - DEPLOY_ENV: test
+        DEPLOY_PORT: '8082'
+      - DEPLOY_ENV: prod
+        DEPLOY_PORT: '8083'
+  resource_group: $DEPLOY_ENV
+  manual_confirmation: Развернуть $CI_COMMIT_REF_NAME?
+
+# Заглушка: работает, пока реальный деплой выключен.
+deploy:stub:
+  extends: .deploy
+  variables:
+    GIT_STRATEGY: none
+  environment:
+    name: stub/$DEPLOY_ENV
+  rules:
+    - if: $DEPLOY_ENABLED == "true"
+      when: never
+    - !reference ['.rules:contours', rules]
+  script:
+    - echo "Заглушка деплоя, контур $DEPLOY_ENV"
+    - echo "Был бы развёрнут образ $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA, версия $APP_VERSION, порт $DEPLOY_PORT"
+
+# Реальный деплой: джобу выполняет shell-раннер, установленный на самой виртуальной машине.
+deploy:
+  extends: .deploy
+  tags:
+    - vm-deploy
+  environment:
+    name: $DEPLOY_ENV
+    url: http://${DEPLOY_HOST}:${DEPLOY_PORT}
+  variables:
+    IMAGE: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA
+  rules:
+    - if: $DEPLOY_ENABLED != "true"
+      when: never
+    - !reference ['.rules:contours', rules]
+  script:
+    - bash deploy/deploy.sh

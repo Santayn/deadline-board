@@ -1,0 +1,56 @@
+build:
+  extends: .node
+  stage: build
+  needs:
+    - version
+    - lint
+    - typecheck
+    - format
+    - gitleaks
+    - job: branch-name
+      optional: true
+    - job: sast-report
+      optional: true
+    - job: dockerfile-lint
+      optional: true
+    - job: unit-tests
+      optional: true
+  rules:
+    - !reference ['.rules:app', rules]
+  script:
+    - npm run build
+  artifacts:
+    name: deadline-board-$CI_COMMIT_REF_SLUG-$CI_COMMIT_SHORT_SHA
+    paths:
+      - dist/
+    expire_in: 1 week
+
+# Образ собирается из артефакта dist/, повторной компиляции нет.
+docker-image:
+  stage: package
+  image: docker:28-cli
+  services:
+    - docker:28-dind
+  needs:
+    - build
+    - version
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: '1'
+    DOCKER_CERT_PATH: /certs/client
+    IMAGE: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA
+  rules:
+    - !reference ['.rules:app', rules]
+  before_script:
+    - timeout 60 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done'
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+  script:
+    - docker build --build-arg APP_VERSION="$APP_VERSION" --build-arg APP_COMMIT="$CI_COMMIT_SHORT_SHA" --tag "$IMAGE" .
+    - docker push "$IMAGE"
+    # Релизный образ получает ещё и тег с версией.
+    - |
+      if [ -n "$CI_COMMIT_TAG" ]; then
+        docker tag "$IMAGE" "$CI_REGISTRY_IMAGE:$CI_COMMIT_TAG"
+        docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_TAG"
+      fi

@@ -1,0 +1,19 @@
+{
+  "name": "deadline-board-docs",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "start": "docusaurus start",
+    "build": "docusaurus build",
+    "serve": "docusaurus serve",
+    "changelog": "node ../scripts/release-notes.js --changelog > docs/changelog.md"
+  },
+  "dependencies": {
+    "@docusaurus/core": "^3.10.2",
+    "@docusaurus/preset-classic": "^3.10.2",
+    "@docusaurus/theme-mermaid": "^3.10.2",
+    "@mdx-js/react": "^3.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

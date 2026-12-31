@@ -1,0 +1,55 @@
+.release:
+  stage: release
+  interruptible: false
+  rules:
+    - !reference ['.rules:release', rules]
+
+release-notes:
+  extends: .release
+  image: node:22 # в alpine-образе нет git
+  needs: []
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - node scripts/release-notes.js "$CI_COMMIT_TAG" | tee release-notes.md
+  artifacts:
+    paths:
+      - release-notes.md
+    expire_in: 1 week
+
+release-package:
+  extends: .release
+  image: node:22
+  needs:
+    - build
+    - version
+  script:
+    - tar -czf deadline-board.tar.gz dist package.json
+    - >-
+      curl --fail --silent --show-error
+      --header "JOB-TOKEN: $CI_JOB_TOKEN"
+      --upload-file deadline-board.tar.gz
+      "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/deadline-board/$APP_VERSION/deadline-board.tar.gz"
+
+release:
+  extends: .release
+  image: registry.gitlab.com/gitlab-org/cli:latest
+  needs:
+    - version
+    - docker-image
+    - release-notes
+    - release-package
+  script:
+    - echo "Создаём релиз $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: Версия $APP_VERSION
+    description: ./release-notes.md
+    assets:
+      links:
+        - name: Сборка (tar.gz)
+          url: $CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/deadline-board/$APP_VERSION/deadline-board.tar.gz
+          link_type: package
+        - name: Docker-образы
+          url: $CI_PROJECT_URL/container_registry
+          link_type: image
