@@ -11,6 +11,7 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => entities[char] ?? char);
 }
 
+// TODO: вынести стили страницы в отдельный файл
 export function renderPage(info: AppInfo): string {
   return `<!doctype html>
 <html lang="ru">
@@ -40,7 +41,7 @@ export function renderPage(info: AppInfo): string {
 </style>
 </head>
 <body>
-<h1>Доска дедлайнов</h1>
+<h1>Мои дедлайны</h1>
 <form id="form">
   <input name="title" placeholder="Что сдать" aria-label="Что сдать" required maxlength="200">
   <input name="subject" placeholder="Предмет" aria-label="Предмет" maxlength="100">
